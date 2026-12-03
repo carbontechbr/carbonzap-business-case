@@ -46,7 +46,7 @@ const fieldDefs = [
  ["clients","Clientes elegíveis",0,100000000,1],
  ["conversion","Conversão (%)",0,100,.1],
  ["ticket","Ticket médio (R$)",0,100000000,1],
- ["margin","Margem de contribuição (%)",-100,100,.1],
+ ["margin","Margem de contribuição (%) · ambas as fases",-100,100,.1],
  ["users","Usuários licenciados",50,1000000,1],
  ["license","Licença / usuário / mês (R$)",0,100000000,1],
  ["take","Take rate (%)",0,100,.1],
@@ -78,6 +78,11 @@ function load(){
  ])));
 }
 let settings=load();
+settings[1].margin=settings[0].margin;
+function setPremise(i,key,value){
+ settings[i][key]=value;
+ if(key==="margin")settings[1-i].margin=value;
+}
 const num=(n,d=0)=>new Intl.NumberFormat("pt-BR",{maximumFractionDigits:d}).format(n);
 const pct=(n,d=2)=>num(n,d)+"%";
 const brl=(n,d=0)=>"R$ "+num(n,d);
@@ -231,11 +236,11 @@ byId("fields").addEventListener("input",e=>{
  const def=fieldDefs.find(([key])=>key===e.target.name);
  if(!def||!Number.isFinite(e.target.valueAsNumber))return;
  const [key,,min,max,step]=def;
- settings[phase][key]=normalize(e.target.valueAsNumber,min,max,step,settings[phase][key]);
+ setPremise(phase,key,normalize(e.target.valueAsNumber,min,max,step,settings[phase][key]));
  save();quick();render();
 });
 byId("fields").addEventListener("change",e=>{if(e.target.name in settings[phase])e.target.value=settings[phase][e.target.name];});
-byId("reset").onclick=()=>{settings[phase]={...defaults[phase]};save();renderFields();render();};
+byId("reset").onclick=()=>{settings[phase]={...defaults[phase]};setPremise(phase,"margin",defaults[phase].margin);save();renderFields();render();};
 byId("deck").addEventListener("click",e=>{
  const button=e.target.closest("[data-inline]");
  if(!button)return;
@@ -249,7 +254,7 @@ byId("deck").addEventListener("click",e=>{
   if(finished)return;
   finished=true;
   if(commit&&Number.isFinite(input.valueAsNumber)){
-   settings[i][key]=normalize(input.valueAsNumber,min,max,step,settings[i][key]);
+   setPremise(i,key,normalize(input.valueAsNumber,min,max,step,settings[i][key]));
    save();
    if(byId("editor").open)renderFields();
   }
