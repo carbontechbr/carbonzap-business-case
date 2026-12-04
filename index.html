@@ -48,13 +48,13 @@ const fieldDefs = [
  ["ticket","Ticket médio (R$)",0,100000000,1],
  ["margin","Margem de contribuição (%) · ambas as fases",-100,100,.1],
  ["users","Usuários licenciados",50,1000000,1],
- ["license","Licença / usuário / mês (R$)",0,100000000,1],
- ["take","Take rate (%)",0,100,.1],
+ ["license","Licença / usuário / mês (R$) · ambas as fases",0,100000000,1],
+ ["take","Take rate (%) · ambas as fases",0,100,.1],
  ["months","Meses de licenças no ciclo",1,120,1],
  ["messagesOrder","Mensagens por conversão",0,1000,1],
  ["messagesNoOrder","Mensagens por contato sem compra",0,1000,1],
- ["whatsapp","Provisão-base WhatsApp / 1.000 (R$)",0,100000000,1],
- ["ai","Provisão-base IA / 1.000 (R$)",0,100000000,1],
+ ["whatsapp","Provisão-base WhatsApp / 1.000 (R$) · ambas as fases",0,100000000,1],
+ ["ai","Provisão-base IA / 1.000 (R$) · ambas as fases",0,100000000,1],
  ["incremental","Receita incremental (%)",0,100,.1],
 ];
 const base = {clients:2000,conversion:10,ticket:15000,margin:10,users:50,license:100,take:1.5,months:1,whatsapp:1500,ai:1500,messagesOrder:30,messagesNoOrder:5,incremental:100};
@@ -78,10 +78,11 @@ function load(){
  ])));
 }
 let settings=load();
-settings[1].margin=settings[0].margin;
+const sharedPremises=["margin","take","whatsapp","ai","license"];
+for(const key of sharedPremises)settings[1][key]=settings[0][key];
 function setPremise(i,key,value){
  settings[i][key]=value;
- if(key==="margin")settings[1-i].margin=value;
+ if(sharedPremises.includes(key))settings[1-i][key]=value;
 }
 const num=(n,d=0)=>new Intl.NumberFormat("pt-BR",{maximumFractionDigits:d}).format(n);
 const pct=(n,d=2)=>num(n,d)+"%";
@@ -143,7 +144,8 @@ function sensitivity(p,m){
  const descriptor=`${num(p.clients)} clientes, ticket de ${compact(p.ticket)}, margem de ${pct(p.margin)} e provisão de consumo constante.`;
  const tableRow=(cells,style="")=>`<tr class="${style}">${cells.map(v=>`<td>${v}</td>`).join("")}</tr>`;
  const even=be?tableRow([pct(be.conversion)+"  Break-even",num(be.orders,2),brl(be.revenue),brl(be.cost),brl(0)],"even"):tableRow(["Break-even","—","—","—","—"],"even");
- const scenarios=[{value:5},{value:p.conversion,projected:true},{value:15}].sort((a,b)=>a.value-b.value);
+ const scenarios=[...new Set([3,5,10,p.conversion])].sort((a,b)=>a-b)
+  .map(value=>({value,projected:value===p.conversion}));
  const rows=scenarios.map(({value,projected})=>{const r=model(p,value,m);return tableRow([pct(value)+(projected?"  Projetado":""),num(r.orders,2),compact(r.revenue),brl(r.cost),money(r.net)],projected?"projected":"");}).join("");
  const title=be?(be.conversion>100?"Break-even acima da base elegível":`Break-even com ${num(be.minimum)} ${be.minimum===1?"pedido":"pedidos"} por ciclo`):"Break-even indisponível com estas premissas";
  const explanation=be?`${brl(m.fixed)} ÷ (${pct(p.margin*p.incremental/100)} − ${pct(p.take)}) ≈ ${brl(be.revenue)}`:"O resultado depende de ticket, base elegível e margem incremental acima do take rate.";
@@ -240,7 +242,7 @@ byId("fields").addEventListener("input",e=>{
  save();quick();render();
 });
 byId("fields").addEventListener("change",e=>{if(e.target.name in settings[phase])e.target.value=settings[phase][e.target.name];});
-byId("reset").onclick=()=>{settings[phase]={...defaults[phase]};setPremise(phase,"margin",defaults[phase].margin);save();renderFields();render();};
+byId("reset").onclick=()=>{settings[phase]={...defaults[phase]};for(const key of sharedPremises)setPremise(phase,key,defaults[phase][key]);save();renderFields();render();};
 byId("deck").addEventListener("click",e=>{
  const button=e.target.closest("[data-inline]");
  if(!button)return;
