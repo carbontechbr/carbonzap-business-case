@@ -45,7 +45,7 @@ h1,h2,h3,p{margin:0}h1{font-size:63px;line-height:1.12;letter-spacing:-1.7px}h2{
       <div class="tabs" aria-label="Fase a editar"><button data-phase="0">Fase 1</button><button data-phase="1">Fase 2</button></div>
       <div id="fields" class="fields"></div>
       <p id="quick" aria-live="polite"></p>
-      <p>WhatsApp e IA são proporcionais às mensagens projetadas. A provisão-base por 1.000 clientes equivale a 7.500 mensagens.</p>
+      <p>O orçamento de cada serviço é o custo estimado acrescido da sua margem de segurança.</p>
     </div>
     <footer class="editor-foot"><button id="reset">Restaurar valores da fase</button><small id="saved" role="status"></small></footer>
   </dialog>
@@ -64,15 +64,15 @@ const fieldDefs = [
  ["months","Meses de licenças no ciclo",1,120,1],
  ["messagesOrder","Mensagens por conversão",0,1000,1],
  ["messagesNoOrder","Mensagens por contato sem compra",0,1000,1],
- ["whatsapp","Provisão-base WhatsApp / 1.000 (R$) · ambas as fases",0,100000000,1],
- ["ai","Provisão-base IA / 1.000 (R$) · ambas as fases",0,100000000,1],
+ ["whatsappBuffer","Margem de segurança do WhatsApp (%) · ambas as fases",0,1000,.1],
+ ["aiBuffer","Margem de segurança da IA (%) · ambas as fases",0,1000,.1],
  ["incremental","Receita incremental (%)",0,100,.1],
 ];
-const base = {clients:5000,conversion:5,ticket:1500,margin:20,users:50,license:100,take:1.5,months:1,whatsapp:900,ai:800,messagesOrder:30,messagesNoOrder:5,incremental:100};
+const base = {clients:5000,conversion:5,ticket:1500,margin:20,users:50,license:100,take:1.5,months:1,whatsappBuffer:20,aiBuffer:20,messagesOrder:30,messagesNoOrder:5,incremental:100};
 const defaults = [base,{...base,clients:50000}];
 const storageKey = "carbonzap.business-case.cenarios.v1";
 const scenarioStorageKey = "carbonzap.business-case.cenarios-nomeados.v1";
-const sharedPremises=["margin","take","whatsapp","ai","license"];
+const sharedPremises=["margin","take","whatsappBuffer","aiBuffer","license"];
 let canSave = true;
 let phase = 0;
 let index = 0;
@@ -109,20 +109,34 @@ function compact(n){
  if(n>=1000)return brl(n/1000,2)+" mil";
  return brl(n,2);
 }
-function model(p,conversion=p.conversion,provision){
+function model(p,conversion=p.conversion){
  const orders=p.clients*conversion/100, revenue=orders*p.ticket;
  const margin=revenue*p.margin/100, incrementalMargin=margin*p.incremental/100;
  const license=p.users*p.license*p.months, fee=revenue*p.take/100;
  const messages=orders*p.messagesOrder+(p.clients-orders)*p.messagesNoOrder;
- const wa=provision?.wa??messages/7500*p.whatsapp, ai=provision?.ai??messages/7500*p.ai;
- const fixed=license+wa+ai, cost=fixed+fee, net=incrementalMargin-cost;
- return {orders,revenue,margin,incrementalMargin,license,fee,wa,ai,fixed,cost,net,messages};
+ const marketing=Math.min(messages,p.clients*1.5), service=messages-marketing;
+ const technicalWA=marketing*.3217+service*.035;
+ const techInput=messages*16000+p.users*600000*p.months;
+ const techOutput=messages*2000+p.users*120000*p.months;
+ const technicalAI=(techInput*.48+techOutput*2.4)/1e6*6;
+ const wa=technicalWA*(1+p.whatsappBuffer/100), ai=technicalAI*(1+p.aiBuffer/100);
+ const cost=license+wa+ai+fee, net=incrementalMargin-cost;
+ return {orders,revenue,margin,incrementalMargin,license,fee,wa,ai,cost,net,messages,marketing,service,technicalWA,technicalAI,techInput,techOutput};
 }
-function breakeven(p,m){
- const spread=(p.margin*p.incremental/100-p.take)/100;
- if(spread<=0||p.clients<=0||p.ticket<=0)return null;
- const revenue=m.fixed/spread, orders=revenue/p.ticket;
- return {revenue,orders,minimum:Math.ceil(orders-1e-10),conversion:orders/p.clients*100,cost:m.fixed+revenue*p.take/100};
+function breakeven(p){
+ if(p.clients<=0)return null;
+ const points=[0,100];
+ const marketingThreshold=100*(1.5-p.messagesNoOrder)/(p.messagesOrder-p.messagesNoOrder);
+ if(marketingThreshold>0&&marketingThreshold<100)points.splice(1,0,marketingThreshold);
+ let previousConversion=0, previous=model(p,0);
+ const result=conversion=>{const m=model(p,conversion);return {...m,conversion,minimum:Math.ceil(m.orders-1e-10)}};
+ if(previous.net>=0)return result(0);
+ for(const conversion of points.slice(1)){
+  const current=model(p,conversion);
+  if(current.net>=0)return result(previousConversion+(conversion-previousConversion)*(-previous.net)/(current.net-previous.net));
+  previousConversion=conversion;previous=current;
+ }
+ return null;
 }
 function save(){
  try{localStorage.setItem(storageKey,JSON.stringify(settings));canSave=true;}
@@ -153,29 +167,23 @@ function resultCard(p,m,second=false){
 function frame(label,body,cover=false){
  return `<section class="slide ${cover?"cover":""}">${hex(cover)}<div class="kicker">${label}</div>${body}<footer class="foot"><span>um produto Carbon Tech</span><span>${String(index+1).padStart(2,"0")}</span></footer></section>`;
 }
-function sensitivity(p,m){
- const be=breakeven(p,m);
- const descriptor=`${num(p.clients)} clientes, ticket de ${compact(p.ticket)}, margem de ${pct(p.margin)} e provisão de consumo constante.`;
+function sensitivity(p){
+ const be=breakeven(p);
+ const descriptor=`${num(p.clients)} clientes, ticket de ${compact(p.ticket)} e margem de ${pct(p.margin)}.`;
  const tableRow=(cells,style="")=>`<tr class="${style}">${cells.map(v=>`<td>${v}</td>`).join("")}</tr>`;
  const even=be?tableRow([pct(be.conversion)+"  Break-even",num(be.orders,2),brl(be.revenue),brl(be.cost),brl(0)],"even"):tableRow(["Break-even","—","—","—","—"],"even");
  const scenarios=[...new Set([3,5,10,p.conversion])].sort((a,b)=>a-b)
   .map(value=>({value,projected:value===p.conversion}));
- const rows=scenarios.map(({value,projected})=>{const r=model(p,value,m);return tableRow([pct(value)+(projected?"  Projetado":""),num(r.orders,2),compact(r.revenue),brl(r.cost),money(r.net)],projected?"projected":"");}).join("");
+ const rows=scenarios.map(({value,projected})=>{const r=model(p,value);return tableRow([pct(value)+(projected?"  Projetado":""),num(r.orders,2),compact(r.revenue),brl(r.cost),money(r.net)],projected?"projected":"");}).join("");
  const title=be?(be.conversion>100?"Break-even acima da base elegível":`Break-even com ${num(be.minimum)} ${be.minimum===1?"pedido":"pedidos"} por ciclo`):"Break-even indisponível com estas premissas";
- const explanation=be?`${brl(m.fixed)} ÷ (${pct(p.margin*p.incremental/100)} − ${pct(p.take)}) ≈ ${brl(be.revenue)}`:"O resultado depende de ticket, base elegível e margem incremental acima do take rate.";
- return head(title,descriptor)+`<table class="scenario money" aria-label="Sensibilidade de conversão"><thead><tr>${["Conversão","Pedidos","Receita","Custo CarbonZap + consumo","Contribuição líquida"].map(h=>`<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${even+rows}</tbody></table><p class="formula">${explanation}</p>`+note(`Modelo com ${pct(p.incremental)} de incrementalidade e provisões constantes na comparação. O break-even teórico pode resultar em fração de pedido.`);
+ const explanation=be?`Receita de equilíbrio ≈ ${brl(be.revenue)}`:"A contribuição líquida não cobre os custos na faixa simulada.";
+ return head(title,descriptor)+`<table class="scenario money" aria-label="Sensibilidade de conversão"><thead><tr>${["Conversão","Pedidos","Receita","Custo CarbonZap + consumo","Contribuição líquida"].map(h=>`<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${even+rows}</tbody></table><p class="formula">${explanation}</p>`+note(`Modelo com ${pct(p.incremental)} de incrementalidade. WhatsApp e IA são recalculados por cenário. O break-even teórico pode resultar em fração de pedido.`);
 }
 const slideNames=["Abertura","Fase 1 · Premissas","Modelo comercial","Consumo de WhatsApp e IA","Fase 1 · Retorno","Fase 1 · Break-even","Fase 2 · Expansão","Integrações","Identidade e regras","Cronograma","Critérios do piloto","Próximos passos"];
 function slideContent(){
  const [p,q]=settings, m=model(p), n=model(q);
  const business1=phaseLabel(1);
  const period=p.months===1?"por mês":"por ciclo";
- const techInput=m.messages*16000+p.users*600000*p.months;
- const techOutput=m.messages*2000+p.users*120000*p.months;
- const technicalAI=(techInput*.48+techOutput*2.4)/1e6*6;
- const marketing=Math.min(m.messages,p.clients*1.5);
- const service=Math.max(0,m.messages-marketing);
- const technicalWA=marketing*.3217+service*.035;
  const timeline=[
  ["Sem 1–2","Discovery e arquitetura","Validar dados, regras, segurança e desenho das integrações."],
  ["Sem 2–4","Integração e configuração","Conectar sistemas, configurar catálogo e políticas, ativar identidade e canal."],
@@ -187,9 +195,9 @@ function slideContent(){
  ()=>frame("CarbonZap  /  Apresentação comercial",`<img class="logo" src="${originalLogo}" alt="CarbonZap"><h1>Business case e<br>plano de implantação</h1><p class="sub">Simule a reativação da base de clientes e a expansão da operação comercial.</p><p class="tag">Plataforma agêntica de inteligência comercial</p>`,true),
  ()=>frame(business1,head("Quanto custa deixar clientes sem prospecção?","Cenário de reativação da base de clientes.")+metrics([[inline(0,"clients",num(p.clients)),"clientes elegíveis abordados"],[inline(0,"conversion",pct(p.conversion)),"conversão em pedidos"],[inline(0,"ticket",compact(p.ticket)),"ticket médio por pedido"],[num(m.orders,2),"pedidos projetados"],[compact(m.revenue),"receita atribuída potencial"],[compact(m.margin),"margem incremental ("+inline(0,"margin",pct(p.margin))+")"]])+note("Clique nos números sublinhados para simular. A projeção considera opt-in válido e um pedido por cliente convertido.")),
  ()=>frame(business1,head("Modelo comercial CarbonZap","Dois componentes de remuneração, mais consumo de infraestrutura variável.")+metrics([[brl(m.license),inline(0,"users",num(p.users))+" usuários × "+brl(p.license,2)+" por mês"],[pct(p.take),"take rate sobre pedidos captados"],[compact(m.license+m.fee),"custo da plataforma no ciclo"]])+`<p class="formula">${compact(m.revenue)} × ${pct(p.take)} = ${brl(m.fee)} de take rate</p>`+note(`Mínimo de 50 usuários licenciados. O custo de licenças considera ${num(p.months)} mês(es) no ciclo. Custos de mensagens WhatsApp e IA estimados à parte.`)),
- ()=>frame(business1,head("Estimativa de consumo de WhatsApp e IA",`Orçamento de prospecção e uso pelos ${num(p.users)} usuários no ciclo.`)+`<div class="columns"><div><h3>WhatsApp Business</h3><p>${num(m.orders,2)} conversões × ${inline(0,"messagesOrder",num(p.messagesOrder))} = ${num(m.orders*p.messagesOrder,2)} mensagens</p><p>${num(p.clients-m.orders,2)} sem compra × ${inline(0,"messagesNoOrder",num(p.messagesNoOrder))} = ${num((p.clients-m.orders)*p.messagesNoOrder,2)} mensagens</p><p><b>${num(m.messages,2)} mensagens no ciclo</b></p><p class="big">${compact(m.wa)}</p><p>provisão do ciclo</p><p class="small">${num(marketing,2)} mensagens de marketing × R$ 0,3217<br>${num(service,2)} mensagens de serviço × R$ 0,035<br>Tarifa estimada ≈ ${brl(technicalWA)}.</p></div><div><h3>Tokens de LLM</h3><p>${num(techInput/1e6,1)} milhões de entrada + ${num(techOutput/1e6,1)} milhões de saída</p><p>Mix de referência 80% GPT-6 Luna / 20% GPT-6.1 Sol</p><p><b>Estimativa técnica ≈ ${brl(technicalAI)}</b></p><p class="big">${compact(m.ai)}</p><p>provisão do ciclo</p></div></div>`+note("Clique nas mensagens por conversão ou por contato sem compra para editar. As provisões de WhatsApp e IA variam com o volume projetado.")),
+ ()=>frame(business1,head("Estimativa de consumo de WhatsApp e IA",`Orçamento de prospecção e uso pelos ${num(p.users)} usuários no ciclo.`)+`<div class="columns"><div><h3>WhatsApp Business</h3><p>${num(m.orders,2)} conversões × ${inline(0,"messagesOrder",num(p.messagesOrder))} = ${num(m.orders*p.messagesOrder,2)} mensagens</p><p>${num(p.clients-m.orders,2)} sem compra × ${inline(0,"messagesNoOrder",num(p.messagesNoOrder))} = ${num((p.clients-m.orders)*p.messagesNoOrder,2)} mensagens</p><p><b>${num(m.messages,2)} mensagens no ciclo</b></p><p class="big">${compact(m.wa)}</p><p>orçamento do ciclo · margem de segurança de ${pct(p.whatsappBuffer)}</p><p class="small">${num(m.marketing,2)} mensagens de marketing × R$ 0,3217<br>${num(m.service,2)} mensagens de serviço × R$ 0,035<br>Tarifa estimada ≈ ${brl(m.technicalWA)}.</p></div><div><h3>Tokens de LLM</h3><p>${num(m.techInput/1e6,1)} milhões de entrada + ${num(m.techOutput/1e6,1)} milhões de saída</p><p>Mix de referência 80% GPT-6 Luna / 20% GPT-6.1 Sol</p><p><b>Estimativa técnica ≈ ${brl(m.technicalAI)}</b></p><p class="big">${compact(m.ai)}</p><p>orçamento do ciclo · margem de segurança de ${pct(p.aiBuffer)}</p></div></div>`+note("Clique nas mensagens por conversão ou por contato sem compra para editar. As provisões de WhatsApp e IA variam com o volume projetado.")),
  ()=>frame(business1,head(`${compact(Math.abs(m.net))} de ${m.net<0?"déficit projetado":"contribuição líquida"} ${period}`,`Margem de contribuição de ${pct(p.margin)} e incrementalidade de ${pct(p.incremental)} da receita atribuída.`)+`<div class="summary">${ledger(p,m)}${resultCard(p,m)}</div>`+note("Simulação de contribuição incremental após licenças, take rate e provisões. Implantação inicial e custos adicionais fora da margem ficam fora do cálculo.")),
- ()=>frame(business1,sensitivity(p,m)),
+ ()=>frame(business1,sensitivity(p)),
  ()=>frame(phaseLabel(2),head("Fase 2: expansão da cobertura comercial","Cenário de ativação da base elegível em um ciclo.")+metrics([[inline(1,"clients",num(q.clients)),"clientes elegíveis"],[inline(1,"conversion",pct(q.conversion)),"conversão projetada"],[inline(1,"ticket",compact(q.ticket)),"ticket médio"],[num(n.orders,2),"pedidos projetados"]],true)+`<div class="summary">${ledger(q,n)}${resultCard(q,n,true)}</div>`+note(`Clique nos números sublinhados para simular. O ciclo inclui ${pct(q.incremental)} de incrementalidade e ${num(q.months)} mês(es) de licenças.`)),
  ()=>frame("02  /  Implantação",head("Seis integrações sustentam a venda","O agente consulta condições reais antes de ofertar e registra o pedido no sistema de origem.")+grid([["01  Catálogo","SKUs, atributos, imagens, mix e regras de disponibilidade."],["02  Precificação","Tabelas por cliente, impostos, descontos e alçadas."],["03  Estoque","Saldo, disponibilidade por centro e reserva."],["04  Logística","Frete, prazo, cobertura e restrições de entrega."],["05  Clientes","Cadastro, histórico, carteira, opt-in e elegibilidade."],["06  Pedidos / OMS","Criação, confirmação, status, cancelamento e conciliação."]],true)+note("Integração por APIs, eventos ou cargas acordadas com TI. Definir fonte de verdade, frequência, acesso e tratamento de falhas.")),
  ()=>frame("02  /  Implantação",head("Identidade e regras comerciais do agente","A marca escolhe como o Concierge se apresenta e quando o vendedor assume.")+grid([["Representante da marca","Identidade fictícia e transparente, tom de voz, número oficial e mensagens aprovadas."],["Identidade do vendedor","Atendimento associado à carteira e ao vendedor, transparência sobre IA e transferência humana."],["Políticas de negociação","Mix, campanhas, frequência de contato, limites de desconto, exceções e aprovação humana."],["Controle do canal","Opt-in, templates aprovados, opt-out, reputação do número, acesso e trilha de auditoria."]])+note("A identidade deve respeitar as políticas do WhatsApp e as regras comerciais e de privacidade do cliente.")),
