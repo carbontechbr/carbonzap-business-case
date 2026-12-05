@@ -33,6 +33,7 @@ h1,h2,h3,p{margin:0}h1{font-size:63px;line-height:1.12;letter-spacing:-1.7px}h2{
     <input id="scenario-name" aria-label="Nome do cenário" placeholder="Nome do cenário" maxlength="80" required>
     <button type="submit">Salvar</button>
     <select id="scenario-load" aria-label="Carregar cenário"></select>
+    <button id="scenario-share" type="button">Copiar link</button>
     <small id="scenario-status" role="status"></small>
     </form>
     <div class="spread"></div><span class="hint">← → navegar · P premissas · F tela cheia</span>
@@ -94,6 +95,18 @@ function load(){
  catch{canSave=false;return normalizeSettings(null);}
 }
 let settings=load();
+function readSharedScenario(hash){
+ const encoded=new URLSearchParams(hash.slice(1)).get("cenario");
+ if(encoded===null)return null;
+ const shared=JSON.parse(encoded);
+ if(shared?.version!==1||!Array.isArray(shared.settings)||shared.settings.length!==2||!shared.settings.every(p=>p&&typeof p==="object"&&!Array.isArray(p)))throw new Error("Link de cenário inválido");
+ return normalizeSettings(shared.settings);
+}
+function sharedScenarioURL(currentURL,scenario){
+ const url=new URL(currentURL);
+ url.hash=new URLSearchParams({cenario:JSON.stringify({version:1,settings:normalizeSettings(scenario)})}).toString();
+ return url.href;
+}
 function setPremise(i,key,value){
  settings[i][key]=value;
  if(sharedPremises.includes(key))settings[1-i][key]=value;
@@ -260,6 +273,21 @@ function renderScenarios(scenarios){
 }
 let namedScenarios=[];
 const scenarioStatus=byId("scenario-status");
+try{
+ const shared=readSharedScenario(window.location.hash);
+ if(shared){settings=shared;scenarioStatus.textContent="Cenário compartilhado carregado.";}
+}catch{scenarioStatus.textContent="Link de cenário inválido.";}
+byId("scenario-share").onclick=async ()=>{
+ if(!["http:","https:"].includes(window.location.protocol)){
+  scenarioStatus.textContent="Abra a versão hospedada para compartilhar um link.";
+  return;
+ }
+ const url=sharedScenarioURL(window.location.href,settings);
+ try{
+  await navigator.clipboard.writeText(url);
+  scenarioStatus.textContent="Link copiado.";
+ }catch{window.prompt("Copie o link do cenário",url);}
+};
 try{namedScenarios=readScenarios();}
 catch{scenarioStatus.textContent="Cenários salvos indisponíveis neste navegador.";}
 renderScenarios(namedScenarios);
